@@ -68,11 +68,15 @@ public struct SyncReport: Sendable, CustomStringConvertible {
 
 public enum SyncError: Error, LocalizedError {
     case massDeletion(what: String, google: Int, icloud: Int)
+    /// First sync of a pair would copy a large share of items across: usually a wrong pairing.
+    case massCreation(what: String, google: Int, icloud: Int)
 
     public var errorDescription: String? {
         switch self {
         case let .massDeletion(what, g, c):
             return "Paused for safety: syncing \(what) would delete \(g) item(s) from Google and \(c) from iCloud. Review and confirm in the menu."
+        case let .massCreation(what, g, c):
+            return "Paused for safety: the first sync of \(what) would copy \(g) item(s) into Google and \(c) into iCloud. Check that the right calendars/lists are paired, then confirm in the menu."
         }
     }
 }
@@ -147,6 +151,13 @@ public final class SyncEngine<R: SyncableRecord> {
         let allowed = options.allowMassDeletion || options.allowMassDeletionFor.contains(what)
         if !allowed && (suddenlyEmpty || tooMany(delG, of: gList.count) || tooMany(delC, of: cList.count)) {
             throw SyncError.massDeletion(what: what, google: delG, icloud: delC)
+        }
+        if !allowed && state.pairs.isEmpty && !gList.isEmpty && !cList.isEmpty {
+            let addG = items.filter { $0.g == nil }.count, addC = items.filter { $0.c == nil }.count
+            func lots(_ n: Int, _ total: Int) -> Bool { n > max(10, total / 3) }
+            if lots(addG, gList.count) || lots(addC, cList.count) {
+                throw SyncError.massCreation(what: what, google: addG, icloud: addC)
+            }
         }
 
         let work = items.filter(\.hasWork)

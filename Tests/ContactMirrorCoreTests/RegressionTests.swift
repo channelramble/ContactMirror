@@ -148,3 +148,26 @@ final class ErrorIsolationTests: XCTestCase {
         XCTAssertTrue(c.inner.records.contains { $0.givenName == "Newbie" }, "new contact was blocked by failing ones")
     }
 }
+
+final class MassCreationTests: XCTestCase {
+    func testFirstSyncOfMismatchedPairPauses() async throws {
+        let g = GenericMock<TaskRecord>("g"), c = GenericMock<TaskRecord>("c")
+        for i in 0..<40 { g.add(TaskRecord(title: "google \(i)")) }
+        for i in 0..<5 { c.add(TaskRecord(title: "icloud \(i)")) }
+        let e = SyncEngine<TaskRecord>(google: g, icloud: c, stateURL: FileManager.default.temporaryDirectory.appendingPathComponent("mc-\(UUID()).json"), what: "list")
+        do { try await e.sync(); XCTFail("expected pause") } catch SyncError.massCreation(_, let ag, let ac) {
+            XCTAssertEqual(ag, 5); XCTAssertEqual(ac, 40)
+        }
+        XCTAssertEqual(c.records.count, 5)
+        var o = SyncOptions(); o.allowMassDeletionFor = ["list"]
+        try await e.sync(options: o)
+        XCTAssertEqual(c.records.count, 45)
+    }
+    func testFirstSyncWhenOneSideEmptyIsAllowed() async throws {
+        let g = GenericMock<TaskRecord>("g"), c = GenericMock<TaskRecord>("c")
+        for i in 0..<40 { g.add(TaskRecord(title: "t\(i)")) }
+        let e = SyncEngine<TaskRecord>(google: g, icloud: c, stateURL: FileManager.default.temporaryDirectory.appendingPathComponent("mc-\(UUID()).json"))
+        try await e.sync()
+        XCTAssertEqual(c.records.count, 40)
+    }
+}

@@ -381,6 +381,8 @@ final class AppModel: ObservableObject {
                     parts.append("Contacts: \(r)")
                     errors += r.errors.count
                     contactCounts = (r.googleCount, r.icloudCount)
+                } catch let SyncError.massCreation(what, g, c) {
+                    paused.append(PausedDeletion(what: what, google: g, icloud: c, adding: true))
                 } catch let SyncError.massDeletion(what, g, c) {
                     paused.append(PausedDeletion(what: what, google: g, icloud: c))
                 } catch {
@@ -460,7 +462,7 @@ final class AppModel: ObservableObject {
         } else if !paused.isEmpty {
             Notifier.post(title: "ContactMirror paused deletions",
                           body: "A sync would delete many items. Open the menu bar icon → Review Paused Deletions.")
-            lastError = "Paused for safety: " + paused.map { "\($0.what) would delete \($0.google) from Google and \($0.icloud) from iCloud" }
+            lastError = "Paused for safety: " + paused.map { "\($0.what) would \($0.adding ? "copy" : "delete") \($0.google) in Google and \($0.icloud) in iCloud" }
                 .joined(separator: "; ") + ". Review in the menu."
         } else if errors > 0 {
             lastError = "\(errors) item(s) failed – see Activity."
@@ -476,10 +478,12 @@ final class AppModel: ObservableObject {
     func confirmMassDeletion() {
         guard !pausedDeletions.isEmpty else { return }
         let alert = NSAlert()
-        alert.messageText = "Allow these deletions?"
-        alert.informativeText = pausedDeletions.map { "• \($0.what): \($0.google) from Google, \($0.icloud) from iCloud" }
-            .joined(separator: "\n") + "\n\nThese items were deleted on the other side. A backup is saved first (Settings → General → Open Backups Folder)."
-        alert.addButton(withTitle: "Delete and Sync")
+        alert.messageText = "Allow these changes?"
+        alert.informativeText = pausedDeletions.map {
+            $0.adding ? "• \($0.what): first sync would COPY \($0.google) into Google and \($0.icloud) into iCloud (check the right calendars/lists are paired)"
+                      : "• \($0.what): DELETE \($0.google) from Google and \($0.icloud) from iCloud (they were deleted on the other side)"
+        }.joined(separator: "\n") + "\n\nA backup is saved first (Settings → General → Open Backups Folder)."
+        alert.addButton(withTitle: "Allow and Sync")
         alert.addButton(withTitle: "Cancel")
         alert.alertStyle = .warning
         NSApp.activate(ignoringOtherApps: true)

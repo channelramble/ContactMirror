@@ -121,7 +121,10 @@ public struct PausedDeletion: Sendable {
     public var what: String
     public var google: Int
     public var icloud: Int
-    public init(what: String, google: Int, icloud: Int) { self.what = what; self.google = google; self.icloud = icloud }
+    public var adding = false
+    public init(what: String, google: Int, icloud: Int, adding: Bool = false) {
+        self.what = what; self.google = google; self.icloud = icloud; self.adding = adding
+    }
 }
 
 /// Runs calendar and task syncs: maps collections, then one SyncEngine per linked pair.
@@ -157,17 +160,43 @@ public final class CollectionSyncRunner: @unchecked Sendable {
     func links(kind: String, google: [SyncCollection], icloud: [SyncCollection],
                createG: @escaping (String) async throws -> String, createC: @escaping (String) throws -> String) async throws -> [CollectionLink] {
         var createdIDs = Set<String>()
+        var createdTitles: [String: String] = [:]
         let makeG: (String) async throws -> String = { let id = try await createG($0); createdIDs.insert(id); return id }
-        let makeC: (String) throws -> String = { let id = try createC($0); createdIDs.insert(id); return id }
-        let url = stateDir.appendingPathComponent("links-\(kind)-\(accountKey.hashValueHex).json")
-        var saved = CollectionLinks.load(url)
-        saved.links = try await CollectionMapper.map(google: google, icloud: icloud, saved: saved.links,
-                                                     createInGoogle: makeG, createInICloud: { try makeC($0) },
-                                                     log: log)
-        try saved.save(url)
+        let makeC: (String) throws -> String = { t in let id = try createC(t); createdIDs.insert(id); createdTitles[id] = t; return id }
+        let legacyURL = stateDir.appendingPathComponent("links-\(kind)-\(accountKey.hashValueHex).json")
+        let file = AppDataFile(api: api, name: "contactmirror-links-\(kind).json")
+        let titleOf = Dictionary(icloud.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
+
+        // Pairings are shared by all Macs (by iCloud title). The first time, adopt this Mac's
+        // existing local pairings.
+        var shared: SharedLinks
+        if let existing = try await file.read(SharedLinks.self) {
+            shared = existing
+        } else {
+            let legacy = CollectionLinks.load(legacyURL)
+            shared = SharedLinks(links: legacy.links.compactMap { l in
+                titleOf[l.icloudID].map { SharedLink(googleID: l.googleID, icloudTitle: $0, title: l.title) }
+            })
+        }
+        func localID(_ title: String) -> String? {
+            icloud.first { CollectionMapper.titleKey($0.title) == CollectionMapper.titleKey(title) }?.id
+        }
+        let missingPrefix = "missing-icloud:"
+        let resolved = shared.links.map { l in
+            CollectionLink(googleID: l.googleID, icloudID: localID(l.icloudTitle) ?? missingPrefix + l.icloudTitle, title: l.title)
+        }
+        let mapped = try await CollectionMapper.map(google: google, icloud: icloud, saved: resolved,
+                                                    createInGoogle: makeG, createInICloud: { try makeC($0) }, log: log)
+        shared.links = mapped.map { l in
+            let t = titleOf[l.icloudID] ?? createdTitles[l.icloudID]
+                ?? (l.icloudID.hasPrefix(missingPrefix) ? String(l.icloudID.dropFirst(missingPrefix.count)) : l.title)
+            return SharedLink(googleID: l.googleID, icloudTitle: t, title: l.title)
+        }
+        try await file.write(shared)
+        try? CollectionLinks(links: mapped).save(legacyURL)
         // Only sync pairs that exist on both sides right now.
         let gIDs = Set(google.map(\.id)), cIDs = Set(icloud.map(\.id))
-        return saved.links.filter { l in
+        return mapped.filter { l in
             (gIDs.contains(l.googleID) || createdIDs.contains(l.googleID)) && (cIDs.contains(l.icloudID) || createdIDs.contains(l.icloudID))
         }
     }
@@ -212,6 +241,10 @@ public final class CollectionSyncRunner: @unchecked Sendable {
         if let backup { engine.backup = { g, c in try backup.writeJSON(backupName, google: g, icloud: c) } }
         do {
             return try await engine.sync(options: options)
+        } catch let SyncError.massCreation(what, g, c) {
+            paused.append(PausedDeletion(what: what, google: g, icloud: c, adding: true))
+            log("Paused \(what): first sync would copy \(g) into Google and \(c) into iCloud")
+            return SyncReport()
         } catch let SyncError.massDeletion(what, g, c) {
             paused.append(PausedDeletion(what: what, google: g, icloud: c))
             log("Paused \(what): would delete \(g) from Google and \(c) from iCloud")
