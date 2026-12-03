@@ -90,6 +90,9 @@ public final class SyncEngine<R: SyncableRecord> {
     /// Human-readable name of what is being synced, e.g. "contacts" or "calendar “Work”".
     public var what: String
     public var log: (String) -> Void = { _ in }
+    /// Asked before writing (and at least once a minute while writing): false means another
+    /// Mac has taken over, so stop immediately.
+    public var shouldContinue: (() async -> Bool)?
     /// Called with the untouched contents of both sides before anything is changed.
     public var backup: (([RemoteItem<R>], [RemoteItem<R>]) throws -> Void)?
 
@@ -178,6 +181,7 @@ public final class SyncEngine<R: SyncableRecord> {
         var newPairs: [PairState<R>] = []
         var consecutiveErrors = 0
         var aborted = false
+        var lastFence = Date.distantPast
 
         for (index, item) in items.enumerated() {
             if aborted {
@@ -188,6 +192,15 @@ public final class SyncEngine<R: SyncableRecord> {
             if !item.hasWork {
                 if let p = item.pair { newPairs.append(refreshed(p, item: item)) }
                 continue
+            }
+            if let shouldContinue, Date().timeIntervalSince(lastFence) >= 60 {
+                lastFence = Date()
+                if await !shouldContinue() {
+                    log("Another Mac has taken over syncing; stopping here.")
+                    aborted = true
+                    if let p = item.pair { newPairs.append(p) }
+                    continue
+                }
             }
             do {
                 if let result = try await execute(item, report: &report) {

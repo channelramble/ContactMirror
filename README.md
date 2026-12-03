@@ -94,7 +94,7 @@ Google only lets an app read and write your contacts through an OAuth client reg
 You can install ContactMirror on as many Macs as you like, for example a laptop and an always-on Mac mini. They never sync at the same time, so nothing is duplicated:
 
 - Exactly one Mac, the **syncing Mac**, does the work. The others show *Standby* in the menu.
-- They coordinate through a small file in the app's private Google Drive app-data folder. It's invisible in Drive and only this app can read it.
+- They coordinate through small files in the app's private Google Drive app-data folder. These are invisible in Drive and only this app can read them. Taking over or handing over the job means creating the next "lock" file with an ID reserved in advance. Google Drive allows only one Mac to create a file with a given ID, so two Macs can never both end up syncing. The syncing Mac also re-checks that it still holds the lock before and during every sync.
 - Turn on **Settings → General → Prefer this Mac for syncing** on your always-on Mac. It asks the current syncing Mac to hand over, and the hand-over happens between syncs.
 - If the syncing Mac goes offline or to sleep for 45 minutes, another Mac takes over automatically. It first waits 10 minutes after waking so its local iCloud copy has caught up.
 - **Sync from This Mac Instead** moves the job to the Mac you're using.

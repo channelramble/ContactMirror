@@ -380,6 +380,11 @@ final class AppModel: ObservableObject {
                 await MainActor.run { self?.finishStandby(role, error: nil) }
                 return
             }
+            let fence: () async -> Bool = { await coordinator.stillLeader() }
+            guard await fence() else {
+                await MainActor.run { self?.finishStandby(.standby(leaderName: "another Mac", lastSync: nil), error: nil) }
+                return
+            }
             await MainActor.run { self?.role = .leader; self?.roleCheckedAt = Date(); self?.lastRenewal = Date(); self?.log("Sync started") }
             await coordinator.markSyncing(true)
             let backup = BackupWriter(root: backupsDir)
@@ -394,6 +399,7 @@ final class AppModel: ObservableObject {
                                         icloud: AppleContactsProvider(containerID: containerID, syncNotes: notes),
                                         stateURL: contactsState, what: "contacts")
                 engine.log = logger
+                engine.shouldContinue = fence
                 engine.backup = { g, c in
                     try backup.writeJSON("contacts", google: g, icloud: c)
                     try backup.write(AppleContactsProvider.vCards(for: g.map(\.record)), name: "contacts-google.vcf")
@@ -420,6 +426,7 @@ final class AppModel: ObservableObject {
                                                   stateDir: supportDir, accountKey: accountKey)
                 runner.log = logger
                 runner.backup = backup
+                runner.shouldContinue = fence
                 if doCalendars {
                     do {
                         let r = try await runner.syncCalendars(options: options)

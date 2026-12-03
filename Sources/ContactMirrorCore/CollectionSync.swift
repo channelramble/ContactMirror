@@ -135,6 +135,8 @@ public final class CollectionSyncRunner: @unchecked Sendable {
     let accountKey: String
     public var log: (String) -> Void = { _ in }
     public var backup: BackupWriter?
+    /// Leadership check (see Coordinator.stillLeader); nil = always allowed.
+    public var shouldContinue: (() async -> Bool)?
     public private(set) var paused: [PausedDeletion] = []
 
     public init(api: GoogleAPIClient, store: EKEventStore, stateDir: URL, accountKey: String) {
@@ -271,6 +273,11 @@ public final class CollectionSyncRunner: @unchecked Sendable {
     }
 
     private func run<R: SyncableRecord>(_ engine: SyncEngine<R>, options: SyncOptions, backupName: String) async throws -> SyncReport {
+        if let shouldContinue, await !shouldContinue() {
+            log("Another Mac has taken over syncing; skipping \(engine.what).")
+            return SyncReport()
+        }
+        engine.shouldContinue = shouldContinue
         engine.log = log
         if let backup { engine.backup = { g, c in try backup.writeJSON(backupName, google: g, icloud: c) } }
         do {

@@ -64,3 +64,13 @@ final class CoordinatorTests: XCTestCase {
         XCTAssertEqual(d(c, "laptop", preferred: false), .lead)
     }
 }
+
+final class LockRecordTests: XCTestCase {
+    func testPropertiesRoundTrip() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let r = LockRecord(id: "abc", owner: "mini", ownerName: "Mac mini", next: "def", heartbeat: now, lastSync: now, syncingSince: nil)
+        let back = LockRecord(id: "abc", properties: r.properties)
+        XCTAssertEqual(back, r)
+        XCTAssertNil(LockRecord(id: "x", properties: ["owner": "a"]), "incomplete lock must not parse")
+    }
+}
