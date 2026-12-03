@@ -98,6 +98,8 @@ You can install ContactMirror on as many Macs as you like, for example a laptop 
 - Turn on **Settings → General → Prefer this Mac for syncing** on your always-on Mac. It asks the current syncing Mac to hand over, and the hand-over happens between syncs.
 - If the syncing Mac goes offline or to sleep for 45 minutes, another Mac takes over automatically. It first waits 10 minutes after waking so its local iCloud copy has caught up.
 - **Sync from This Mac Instead** moves the job to the Mac you're using.
+- A Mac on standby still checks both sides every 10 minutes, read-only, to learn which items the syncing Mac has already linked. So when it takes over, it knows the history: an edit made in the meantime is treated as an edit, not as a new item.
+- Calendar and list pairings are stored once, by name, so every Mac pairs them the same way.
 
 ## Settings
 

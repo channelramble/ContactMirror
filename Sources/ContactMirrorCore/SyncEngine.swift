@@ -233,6 +233,51 @@ public final class SyncEngine<R: SyncableRecord> {
         return false
     }
 
+    /// Read-only pass for a Mac on standby: never writes to Google or iCloud, only keeps this
+    /// Mac's link state up to date with what the syncing Mac has made identical, so that if it
+    /// takes over it knows the history (and treats recent edits as edits, not as new items).
+    /// Pairs whose sides differ are left alone: that change hasn't been synced yet.
+    public func observe() async throws {
+        let state = try SyncState<R>.loadChecked(from: stateURL)
+        let gList = try await google.fetchAll()
+        let cList = try await icloud.fetchAll()
+        var gByID: [String: RemoteItem<R>] = [:]; for g in gList { gByID[g.id] = g }
+        var cByID: [String: RemoteItem<R>] = [:]; for c in cList { cByID[c.id] = c }
+        var usedG = Set<String>(), usedC = Set<String>()
+        var pairs: [PairState<R>] = []
+        var refreshed = 0, linked = 0
+        for p in state.pairs {
+            let g = gByID[p.googleID], c = cByID[p.icloudID]
+            if g == nil && c == nil { continue } // deleted on both sides
+            if let g { usedG.insert(g.id) }
+            if let c { usedC.insert(c.id) }
+            guard let g, let c, g.record == c.record else { pairs.append(p); continue }
+            var q = p
+            q.googleHash = g.record.fingerprint; q.icloudHash = c.record.fingerprint
+            q.baseG = g.record; q.baseC = c.record; q.base = g.record
+            // Photos can't be compared across providers: accept both only if both changed.
+            if g.photoKey != p.googlePhotoKey && c.photoKey != p.icloudPhotoKey || g.photoKey.isEmpty && c.photoKey.isEmpty {
+                q.googlePhotoKey = g.photoKey; q.icloudPhotoKey = c.photoKey
+            }
+            if q != p { refreshed += 1 }
+            pairs.append(q)
+        }
+        // Link identical items the syncing Mac created on both sides since our last look.
+        var cByPrint: [String: [RemoteItem<R>]] = [:]
+        for c in cList where !usedC.contains(c.id) { cByPrint[c.record.fingerprint, default: []].append(c) }
+        for g in gList where !usedG.contains(g.id) {
+            guard var list = cByPrint[g.record.fingerprint], !list.isEmpty else { continue }
+            let c = list.removeFirst(); cByPrint[g.record.fingerprint] = list
+            pairs.append(PairState(googleID: g.id, icloudID: c.id, googleHash: g.record.fingerprint, icloudHash: c.record.fingerprint,
+                                   googlePhotoKey: g.photoKey, icloudPhotoKey: c.photoKey, base: g.record,
+                                   baseG: g.record, baseC: c.record, lastSynced: nil))
+            linked += 1
+        }
+        var s = SyncState<R>(); s.pairs = pairs
+        try s.save(to: stateURL)
+        log("Standby check of \(what): \(pairs.count) linked (\(linked) new, \(refreshed) refreshed)")
+    }
+
     /// An existing pair with nothing to do: just record fresh fingerprints.
     private func refreshed(_ p: PairState<R>, item: Item) -> PairState<R> {
         guard let g = item.g, let c = item.c else { return p }

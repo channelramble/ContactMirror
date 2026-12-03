@@ -53,8 +53,10 @@ public enum CoordinatorPolicy {
 
     /// Pure decision logic (unit-tested). Only the current leader changes leadership while its
     /// lease is valid, so two Macs can never both believe they lead.
+    /// - observedAt: when this Mac last finished a read-only standby pass. A Mac only asks to
+    ///   take over once it has looked at everything since the leader's latest sync.
     public static func decide(_ c: Coordination, me: String, preferred: Bool, now: Date,
-                              runningSince: Date, force: Bool) -> Decision {
+                              runningSince: Date, force: Bool, observedAt: Date? = nil) -> Decision {
         let lastSync = c.lastSync ?? .distantPast
         let busy = c.syncingSince.map { now.timeIntervalSince($0) < 10 * 60 } ?? false
         let quiet = now.timeIntervalSince(lastSync) >= Self.quiet && !busy
@@ -72,7 +74,8 @@ public enum CoordinatorPolicy {
             return (settled && quiet) ? .claim : .standby
         }
         let leaderPreferred = c.devices[leader]?.preferred ?? false
-        if (force || (preferred && !leaderPreferred)) && c.handoverTo != me { return .requestHandover }
+        let caughtUp = (observedAt ?? .distantPast) > lastSync
+        if (force || (preferred && !leaderPreferred)) && caughtUp && c.handoverTo != me { return .requestHandover }
         return .standby
     }
 }
@@ -132,12 +135,14 @@ public final class Coordinator: @unchecked Sendable {
 
     /// Decide whether this Mac may sync now. Leaders renew their lease (and hand over when
     /// asked); followers check in and take over abandoned leases.
-    public func acquire(preferred: Bool, runningSince: Date, version: String, force: Bool = false) async throws -> Role {
+    public func acquire(preferred: Bool, runningSince: Date, version: String, force: Bool = false,
+                        observedAt: Date? = nil) async throws -> Role {
         var c = try await read()
         let now = Date()
         c.devices[deviceID] = .init(name: deviceName, lastSeen: now, preferred: preferred, version: version)
         func standby(_ c: Coordination) -> Role { .standby(leaderName: c.leaderName ?? "another Mac", lastSync: c.lastSync) }
-        switch CoordinatorPolicy.decide(c, me: deviceID, preferred: preferred, now: now, runningSince: runningSince, force: force) {
+        switch CoordinatorPolicy.decide(c, me: deviceID, preferred: preferred, now: now, runningSince: runningSince,
+                                        force: force, observedAt: observedAt) {
         case .lead:
             c.leaseUntil = now.addingTimeInterval(CoordinatorPolicy.lease)
             try await write(c)

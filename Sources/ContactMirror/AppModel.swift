@@ -36,6 +36,7 @@ final class AppModel: ObservableObject {
     @Published var roleCheckedAt: Date?
     private var runningSince = Date()
     private var lastRenewal = Date.distantPast
+    var lastObserve: Date?
     let deviceID: String = {
         if let id = UserDefaults.standard.string(forKey: "deviceID") { return id }
         let id = UUID().uuidString
@@ -340,19 +341,42 @@ final class AppModel: ObservableObject {
         options.allowMassDeletionFor = approved
 
         let coordinator = makeCoordinator()
-        let (preferred, runningSince, version) = (preferredSyncMac, self.runningSince, Updater.currentVersion)
+        let (preferred, runningSince, version, observedAt) = (preferredSyncMac, self.runningSince, Updater.currentVersion, lastObserve)
         Task.detached(priority: .utility) { [weak self] in
             let logger: (String) -> Void = { line in Task { @MainActor in self?.log(line) } }
             // Only one Mac syncs at a time (see Coordinator).
             let role: Role
             do {
-                role = try await coordinator.acquire(preferred: preferred, runningSince: runningSince, version: version, force: force)
+                role = try await coordinator.acquire(preferred: preferred, runningSince: runningSince, version: version,
+                                                     force: force, observedAt: observedAt)
             } catch {
                 let msg = "Couldn't check which Mac should sync (\(error.localizedDescription)); skipping this round."
                 await MainActor.run { self?.finishStandby(nil, error: msg) }
                 return
             }
             if case .standby = role {
+                // Keep this Mac's link history warm (read-only) so a later takeover is clean.
+                let due = await MainActor.run { () -> Bool in
+                    guard let s = self else { return false }
+                    return s.lastObserve.map { Date().timeIntervalSince($0) >= 10 * 60 } ?? true
+                }
+                if due {
+                    let started = Date()
+                    if doContacts {
+                        let engine = SyncEngine(google: GoogleContactsProvider(auth: auth, syncNotes: notes),
+                                                icloud: AppleContactsProvider(containerID: containerID, syncNotes: notes),
+                                                stateURL: contactsState, what: "contacts")
+                        engine.log = logger
+                        do { try await engine.observe() } catch { logger("Standby check of contacts failed: \(error.localizedDescription)") }
+                    }
+                    let runner = CollectionSyncRunner(api: GoogleAPIClient(auth: auth), store: EKEventStore(), stateDir: supportDir, accountKey: accountKey)
+                    runner.log = logger
+                    if doCalendars { try? await runner.observeCalendars() }
+                    if doTasks { try? await runner.observeTasks() }
+                    // Record the time the pass *started*: anything the leader synced after that
+                    // may not have been seen yet.
+                    await MainActor.run { self?.lastObserve = started }
+                }
                 await MainActor.run { self?.finishStandby(role, error: nil) }
                 return
             }

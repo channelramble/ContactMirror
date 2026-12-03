@@ -157,6 +157,40 @@ public final class CollectionSyncRunner: @unchecked Sendable {
         }
     }
 
+    /// Shared pairings resolved on this Mac without creating or changing anything (standby).
+    func existingLinks(kind: String, google: [SyncCollection], icloud: [SyncCollection]) async throws -> [CollectionLink] {
+        guard let shared = try await AppDataFile(api: api, name: "contactmirror-links-\(kind).json").read(SharedLinks.self) else { return [] }
+        let gIDs = Set(google.map(\.id))
+        return shared.links.compactMap { l in
+            guard gIDs.contains(l.googleID),
+                  let c = icloud.first(where: { CollectionMapper.titleKey($0.title) == CollectionMapper.titleKey(l.icloudTitle) }) else { return nil }
+            return CollectionLink(googleID: l.googleID, icloudID: c.id, title: l.title)
+        }
+    }
+
+    public func observeCalendars() async throws {
+        guard EventKitAccess.isAuthorized(.event) else { return }
+        let window = CalendarWindow.standard()
+        for link in try await existingLinks(kind: "calendars", google: try await GoogleCalendarProvider.calendars(api: api), icloud: icloudCollections(.event)) {
+            let e = SyncEngine<EventRecord>(google: GoogleCalendarProvider(api: api, calendarID: link.googleID, window: window),
+                                            icloud: AppleCalendarProvider(store: store, calendarID: link.icloudID, window: window),
+                                            stateURL: stateURL("calendar", link), what: "calendar “\(link.title)”")
+            e.log = log
+            do { try await e.observe() } catch { log("Standby check of \(e.what) failed: \(error.localizedDescription)") }
+        }
+    }
+
+    public func observeTasks() async throws {
+        guard EventKitAccess.isAuthorized(.reminder) else { return }
+        for link in try await existingLinks(kind: "tasks", google: try await GoogleTasksProvider.lists(api: api), icloud: icloudCollections(.reminder)) {
+            let e = SyncEngine<TaskRecord>(google: GoogleTasksProvider(api: api, listID: link.googleID),
+                                           icloud: RemindersProvider(store: store, calendarID: link.icloudID),
+                                           stateURL: stateURL("tasks", link), what: "task list “\(link.title)”")
+            e.log = log
+            do { try await e.observe() } catch { log("Standby check of \(e.what) failed: \(error.localizedDescription)") }
+        }
+    }
+
     func links(kind: String, google: [SyncCollection], icloud: [SyncCollection],
                createG: @escaping (String) async throws -> String, createC: @escaping (String) throws -> String) async throws -> [CollectionLink] {
         var createdIDs = Set<String>()

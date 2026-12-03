@@ -17,8 +17,16 @@ final class CoordinatorTests: XCTestCase {
         c.devices = ["mini": dev("mini", preferred: true), "laptop": dev("laptop", preferred: false)]
         return c
     }
-    func d(_ c: Coordination, _ me: String, preferred: Bool, running: TimeInterval = 3600, force: Bool = false) -> CoordinatorPolicy.Decision {
-        CoordinatorPolicy.decide(c, me: me, preferred: preferred, now: now, runningSince: now.addingTimeInterval(-running), force: force)
+    func d(_ c: Coordination, _ me: String, preferred: Bool, running: TimeInterval = 3600, force: Bool = false,
+           observed: TimeInterval? = 0) -> CoordinatorPolicy.Decision {
+        CoordinatorPolicy.decide(c, me: me, preferred: preferred, now: now, runningSince: now.addingTimeInterval(-running), force: force,
+                                 observedAt: observed.map { now.addingTimeInterval(-$0) })
+    }
+
+    func testNoHandoverRequestUntilCaughtUpWithLeader() {
+        // Leader synced an hour ago; we last looked two hours ago → look again first.
+        XCTAssertEqual(d(state(leader: "laptop"), "mini", preferred: true, observed: 7200), .standby)
+        XCTAssertEqual(d(state(leader: "laptop"), "mini", preferred: true, observed: nil), .standby)
     }
 
     func testFirstMacClaims() { XCTAssertEqual(d(state(leader: nil), "laptop", preferred: false), .claim) }
