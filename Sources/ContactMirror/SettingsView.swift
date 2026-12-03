@@ -68,6 +68,24 @@ struct GeneralTab: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
+            Section("Several Macs") {
+                switch model.role {
+                case .leader?:
+                    LabeledContent("This Mac") { Text("Syncing").foregroundStyle(.green) }
+                case let .standby(name, last)?:
+                    LabeledContent("This Mac") { Text("Standby").foregroundStyle(.orange) }
+                    LabeledContent("Syncing Mac") {
+                        Text(name + (last.map { " · last sync " + $0.formatted(date: .omitted, time: .shortened) } ?? ""))
+                    }
+                    Button("Sync from This Mac Instead") { model.takeOverSyncing() }
+                case nil:
+                    LabeledContent("This Mac") { Text("Not checked yet").foregroundStyle(.secondary) }
+                }
+                Toggle("Prefer this Mac for syncing", isOn: $model.preferredSyncMac)
+                Text("You can run ContactMirror on several Macs. Only one syncs at a time, so nothing gets duplicated; the others stand by and take over automatically if it goes offline. Turn this on for an always-on Mac.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             Section("Schedule") {
                 Toggle("Sync automatically", isOn: $model.syncEnabled)
                 HStack {

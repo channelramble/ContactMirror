@@ -67,7 +67,7 @@ Anything ContactMirror doesn't sync stays exactly as it was on both sides.
 Google only lets an app read and write your contacts through an OAuth client registered in Google Cloud. It's free. The client belongs to you, so nobody else's app ever sees your contacts.
 
 1. Open the [Google Cloud console](https://console.cloud.google.com/projectcreate) and create a project (any name, e.g. *ContactMirror*).
-2. Enable three APIs (make sure your new project is selected each time and click **Enable**): [People API](https://console.cloud.google.com/apis/library/people.googleapis.com), [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com) and [Google Tasks API](https://console.cloud.google.com/apis/library/tasks.googleapis.com).
+2. Enable three APIs (make sure your new project is selected each time and click **Enable**): [People API](https://console.cloud.google.com/apis/library/people.googleapis.com), [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com) and [Google Tasks API](https://console.cloud.google.com/apis/library/tasks.googleapis.com) and [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com) (only its private app-data folder is used, to coordinate several Macs).
 3. Set up the consent screen: go to [Google Auth Platform → Overview](https://console.cloud.google.com/auth/overview) → **Get started**.
    - App name: `ContactMirror`; support email: your address.
    - Audience: **External**.
@@ -88,6 +88,16 @@ Google only lets an app read and write your contacts through an OAuth client reg
 5. Click **Sync Now** on the General tab, or just wait. The first sync starts automatically.
 
 > **Tip:** if you've also added your Google account to this Mac under **System Settings → Internet Accounts**, turn off *Contacts*, *Calendars* and *Reminders* for it there. Otherwise the Mac apps show everything twice: once from Google, once from iCloud. ContactMirror only ever touches your iCloud data.
+
+## Running on several Macs
+
+You can install ContactMirror on as many Macs as you like, for example a laptop and an always-on Mac mini. They never sync at the same time, so nothing is duplicated:
+
+- Exactly one Mac, the **syncing Mac**, does the work. The others show *Standby* in the menu.
+- They coordinate through a small file in the app's private Google Drive app-data folder. It's invisible in Drive and only this app can read it.
+- Turn on **Settings → General → Prefer this Mac for syncing** on your always-on Mac. It asks the current syncing Mac to hand over, and the hand-over happens between syncs.
+- If the syncing Mac goes offline or to sleep for 45 minutes, another Mac takes over automatically. It first waits 10 minutes after waking so its local iCloud copy has caught up.
+- **Sync from This Mac Instead** moves the job to the Mac you're using.
 
 ## Settings
 

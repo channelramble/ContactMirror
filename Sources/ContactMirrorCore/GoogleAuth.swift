@@ -22,7 +22,7 @@ public enum GoogleAuthError: Error, LocalizedError {
 
 /// OAuth 2.0 for installed apps (loopback redirect + PKCE). The refresh token lives in the Keychain.
 public final class GoogleAuth: @unchecked Sendable {
-    public static let scopes = "openid email https://www.googleapis.com/auth/contacts https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/tasks"
+    public static let scopes = "openid email https://www.googleapis.com/auth/contacts https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/tasks https://www.googleapis.com/auth/drive.appdata"
     private static let refreshAccount = "google-refresh-token"
     private static let secretAccount = "google-client-secret"
 
@@ -43,6 +43,7 @@ public final class GoogleAuth: @unchecked Sendable {
     public static let calendarScope = "https://www.googleapis.com/auth/calendar"
     public static let tasksScope = "https://www.googleapis.com/auth/tasks"
     public static let contactsScope = "https://www.googleapis.com/auth/contacts"
+    public static let driveAppDataScope = "https://www.googleapis.com/auth/drive.appdata"
 
     /// Scopes the user actually granted (they can untick some on Google's consent screen).
     public var grantedScopes: Set<String> {

@@ -30,6 +30,19 @@ final class AppModel: ObservableObject {
     @Published var containerID: String { didSet { defaults.set(containerID, forKey: "icloudContainerID") } }
     @Published var autoCheckUpdates: Bool { didSet { defaults.set(autoCheckUpdates, forKey: "autoCheckUpdates") } }
     @Published var autoInstallUpdates: Bool { didSet { defaults.set(autoInstallUpdates, forKey: "autoInstallUpdates") } }
+    /// Prefer this Mac as the one that syncs when several Macs run ContactMirror (use on an always-on Mac).
+    @Published var preferredSyncMac: Bool { didSet { defaults.set(preferredSyncMac, forKey: "preferredSyncMac") } }
+    @Published var role: Role?
+    @Published var roleCheckedAt: Date?
+    private var runningSince = Date()
+    private var lastRenewal = Date.distantPast
+    let deviceID: String = {
+        if let id = UserDefaults.standard.string(forKey: "deviceID") { return id }
+        let id = UUID().uuidString
+        UserDefaults.standard.set(id, forKey: "deviceID")
+        return id
+    }()
+    let deviceName: String = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
     @Published var syncContacts: Bool { didSet { defaults.set(syncContacts, forKey: "syncContacts") } }
     @Published var syncCalendars: Bool { didSet { defaults.set(syncCalendars, forKey: "syncCalendars"); if syncCalendars { requestEventKit(.event) } } }
     @Published var syncTasks: Bool { didSet { defaults.set(syncTasks, forKey: "syncTasks"); if syncTasks { requestEventKit(.reminder) } } }
@@ -78,6 +91,7 @@ final class AppModel: ObservableObject {
             "autoCheckUpdates": true, "autoInstallUpdates": true,
             "syncContacts": true, "syncCalendars": true, "syncTasks": true,
         ])
+        preferredSyncMac = defaults.bool(forKey: "preferredSyncMac")
         syncContacts = defaults.bool(forKey: "syncContacts")
         syncCalendars = defaults.bool(forKey: "syncCalendars")
         syncTasks = defaults.bool(forKey: "syncTasks")
@@ -142,6 +156,8 @@ final class AppModel: ObservableObject {
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
+                // A Mac that just woke has a stale local iCloud copy: don't take the lead right away.
+                self?.runningSince = Date()
                 try? await Task.sleep(nanoseconds: 20_000_000_000) // let the network come back
                 self?.tick()
             }
@@ -166,11 +182,27 @@ final class AppModel: ObservableObject {
             }
         }
         if syncEnabled, isReady, !isSyncing {
-            let due = lastAttempt.map { now.timeIntervalSince($0) >= Double(syncIntervalMinutes) * 60 } ?? true
-            if due { syncNow() }
+            // On standby, check every 5 minutes whether this Mac needs to take over.
+            var interval = Double(syncIntervalMinutes) * 60
+            if case .standby = role { interval = min(interval, 5 * 60) }
+            let due = lastAttempt.map { now.timeIntervalSince($0) >= interval } ?? true
+            if due {
+                syncNow()
+            } else if role == .leader, now.timeIntervalSince(lastRenewal) >= 10 * 60 {
+                // Keep the lease alive between syncs so the other Mac doesn't take over.
+                lastRenewal = now
+                let coordinator = makeCoordinator()
+                let (preferred, since, version) = (preferredSyncMac, runningSince, Updater.currentVersion)
+                Task.detached { [weak self] in
+                    // Renewing also hands the lead over if another Mac asked for it.
+                    if let role = try? await coordinator.acquire(preferred: preferred, runningSince: since, version: version) {
+                        await MainActor.run { self?.role = role; self?.roleCheckedAt = Date() }
+                    }
+                }
+            }
         }
         if autoCheckUpdates, !installingUpdate,
-           lastUpdateCheck.map({ now.timeIntervalSince($0) >= 6 * 3600 }) ?? true {
+           lastUpdateCheck.map({ now.timeIntervalSince($0) >= 3600 }) ?? true {
             Task { await checkForUpdates(userInitiated: false) }
         }
     }
@@ -198,7 +230,7 @@ final class AppModel: ObservableObject {
         if syncCalendars && !calendarsAuthorized { return "Allow full Calendar access in Settings → Accounts." }
         if syncTasks && !remindersAuthorized { return "Allow full Reminders access in Settings → Accounts." }
         if (syncCalendars && !auth.hasScope(GoogleAuth.calendarScope)) || (syncTasks && !auth.hasScope(GoogleAuth.tasksScope))
-            || (syncContacts && !auth.hasScope(GoogleAuth.contactsScope)) {
+            || (syncContacts && !auth.hasScope(GoogleAuth.contactsScope)) || !auth.hasScope(GoogleAuth.driveAppDataScope) {
             return "Sign in to Google again and allow access to Contacts, Calendar and Tasks."
         }
         return nil
@@ -279,7 +311,11 @@ final class AppModel: ObservableObject {
         return supportDir.appendingPathComponent("state-\(h).json")
     }
 
-    func syncNow(allowMassDeletion: Bool = false, approved: Set<String> = []) {
+    func makeCoordinator() -> Coordinator {
+        Coordinator(api: GoogleAPIClient(auth: auth), deviceID: deviceID, deviceName: deviceName)
+    }
+
+    func syncNow(allowMassDeletion: Bool = false, approved: Set<String> = [], force: Bool = false) {
         guard !installingUpdate else { return }
         guard !isSyncing else { return }
         refreshAccountState()
@@ -302,10 +338,26 @@ final class AppModel: ObservableObject {
         options.preference = preference
         options.allowMassDeletion = allowMassDeletion
         options.allowMassDeletionFor = approved
-        log("Sync started")
 
+        let coordinator = makeCoordinator()
+        let (preferred, runningSince, version) = (preferredSyncMac, self.runningSince, Updater.currentVersion)
         Task.detached(priority: .utility) { [weak self] in
             let logger: (String) -> Void = { line in Task { @MainActor in self?.log(line) } }
+            // Only one Mac syncs at a time (see Coordinator).
+            let role: Role
+            do {
+                role = try await coordinator.acquire(preferred: preferred, runningSince: runningSince, version: version, force: force)
+            } catch {
+                let msg = "Couldn't check which Mac should sync (\(error.localizedDescription)); skipping this round."
+                await MainActor.run { self?.finishStandby(nil, error: msg) }
+                return
+            }
+            if case .standby = role {
+                await MainActor.run { self?.finishStandby(role, error: nil) }
+                return
+            }
+            await MainActor.run { self?.role = .leader; self?.roleCheckedAt = Date(); self?.lastRenewal = Date(); self?.log("Sync started") }
+            await coordinator.markSyncing(true)
             let backup = BackupWriter(root: backupsDir)
             var parts: [String] = []
             var errors = 0
@@ -365,11 +417,32 @@ final class AppModel: ObservableObject {
                 paused += runner.paused
             }
             BackupWriter.prune(root: backupsDir)
+            await coordinator.markSyncing(false, finished: Date())
 
             let summary = parts.joined(separator: "\n")
             await MainActor.run {
                 self?.finishSync(summary: summary, errors: errors, paused: paused, counts: contactCounts, fatal: fatal)
             }
+        }
+    }
+
+    func takeOverSyncing() {
+        syncNow(force: true)
+    }
+
+    private func finishStandby(_ role: Role?, error: String?) {
+        isSyncing = false
+        roleCheckedAt = Date()
+        if let role {
+            if self.role != role, case let .standby(name, _) = role {
+                log("Standby: \(name) is syncing. This Mac takes over automatically if it goes quiet.")
+            }
+            self.role = role
+            if lastError?.hasPrefix("Couldn't check which Mac") == true { lastError = nil }
+        }
+        if let error {
+            lastError = error
+            log(error)
         }
     }
 

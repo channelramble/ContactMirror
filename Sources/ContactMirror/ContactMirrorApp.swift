@@ -134,6 +134,9 @@ struct MenuContent: View {
 
     private var statusLine: String {
         if model.isSyncing { return "Syncing…" }
+        if case let .standby(name, last)? = model.role {
+            return "Standby — \(name) is syncing" + (last.map { " (last \($0.formatted(date: .omitted, time: .shortened)))" } ?? "")
+        }
         if let p = model.setupProblem { return "Setup needed: \(p)" }
         guard let last = model.lastSync else { return "Not synced yet" }
         let f = DateFormatter()
