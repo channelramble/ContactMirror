@@ -11,7 +11,7 @@ ContactMirror runs quietly in the menu bar, starts at login, and every 30 minute
 - **Smart first sync.** Contacts that already exist on both sides are matched by email, phone or name and merged without losing data instead of being duplicated.
 - **Safe by design.** Before any sync that changes something, ContactMirror backs up both address books as vCard + JSON. If a sync would delete an unusually large number of contacts, it pauses until you confirm.
 - **Always on.** Opens at login, keeps running in the background (App Nap is disabled), and catches up after the Mac wakes from sleep.
-- **Self-updating.** Checks GitHub Releases every 6 hours and can install updates automatically. An update is only installed if it's signed with the same certificate as the running app.
+- **Self-updating.** Checks GitHub Releases every hour and installs updates automatically. An update is only installed if it's signed with the same certificate as the running app.
 
 ## What gets synced
 
